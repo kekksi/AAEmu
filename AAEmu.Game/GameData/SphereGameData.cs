@@ -11,6 +11,7 @@ using AAEmu.Game.Models.Spheres;
 using AAEmu.Game.Utils.DB;
 
 using Microsoft.Data.Sqlite;
+using Jitter2.LinearMath;
 
 namespace AAEmu.Game.GameData;
 
@@ -337,7 +338,7 @@ public class SphereGameData : Singleton<SphereGameData>, IGameDataLoader
     /// <param name="worldPosition"></param>
     /// <param name="requiredComponentId"></param>
     /// <returns>SphereQuest that was hit, null if none found</returns>
-    public SphereQuest IsInsideAreaSphere(uint sphereId, uint value2, Vector3 worldPosition, uint requiredComponentId = 0)
+    public SphereQuest IsInsideAreaSphere(uint sphereId, uint value2, JVector worldPosition, uint requiredComponentId = 0)
     {
         if (!_spheres.TryGetValue(sphereId, out var dbSphere))
             return null;
@@ -349,10 +350,33 @@ public class SphereGameData : Singleton<SphereGameData>, IGameDataLoader
             return null;
 
         var pakDataSpheres = SphereQuestManager.GetSpheresForQuest(dbSphereQuest.QuestId);
+        var requiredComponent = requiredComponentId > 0
+            ? QuestManager.Instance.GetComponent(requiredComponentId)
+            : null;
+
         foreach (var pakDataSphere in pakDataSpheres)
         {
-            if (pakDataSphere.Contains(worldPosition) && (requiredComponentId == 0 || pakDataSphere.ComponentId == requiredComponentId))
+            var componentMatches = requiredComponentId == 0 || pakDataSphere.ComponentId == requiredComponentId;
+            if (!componentMatches &&
+                dbSphere.TriggerConditionId == AreaSphereTriggerCondition.TriggerEveryNTimeAfter &&
+                requiredComponent?.ParentQuestTemplate?.Id == dbSphereQuest.QuestId)
+                componentMatches = true;
+
+            if (pakDataSphere.Contains(worldPosition) && componentMatches)
                 return pakDataSphere;
+        }
+
+        // the area sphere of an item-use skill can belong to another quest (Nymph's Laughter 20137,
+        // skill 16215, uses sphere 990 of quest 2007 while the objective is component 16318 of quest 3869), so no sphere of that
+        // quest can match the component and the item said "Can't be used here". Accept the client's own quest sphere of the
+        // required component instead (quest_sign_sphere.g has one for 16318, radius 30, around Nymph Queen Lympheroda).
+        if (requiredComponent?.ParentQuestTemplate != null && requiredComponent.ParentQuestTemplate.Id != dbSphereQuest.QuestId)
+        {
+            foreach (var componentSphere in SphereQuestManager.GetSpheresForQuest(requiredComponent.ParentQuestTemplate.Id))
+            {
+                if (componentSphere.ComponentId == requiredComponentId && componentSphere.Contains(worldPosition))
+                    return componentSphere;
+            }
         }
 
         return null;

@@ -12,6 +12,7 @@ using AAEmu.Game.Models.Tasks.Duels;
 using AAEmu.Game.Utils;
 
 using NLog;
+using AAEmu.Game.Models.Game.World;
 
 namespace AAEmu.Game.Core.Managers;
 
@@ -79,11 +80,12 @@ public class DuelManager : Singleton<DuelManager>, IDuelManager
                 };
                 _combatFlag.Position.X = duel.Challenger.Transform.World.Position.X - (duel.Challenger.Transform.World.Position.X - duel.Challenged.Transform.World.Position.X) / 2;
                 _combatFlag.Position.Y = duel.Challenger.Transform.World.Position.Y - (duel.Challenger.Transform.World.Position.Y - duel.Challenged.Transform.World.Position.Y) / 2;
-                _combatFlag.Position.Z = challenged.ParentWorld.Template.GeoData.GetHeight(_combatFlag.Position.AsPositionVector());
+                _combatFlag.Position.Z = challenged.ParentWorld.Template.Floor.GetFloor(_combatFlag.Position.X, _combatFlag.Position.Y, _combatFlag.Position.Z, FloorContext.Spawn);
 
                 duel.DuelFlag = _combatFlag.Spawn(0); // set CombatFlag
 
                 // change the faction temporarily
+                // TODO: Handle pets/vehicle factions
                 SetFaction(duel.Challenger, FactionsEnum.RedTeam);
                 SetFaction(duel.Challenged, FactionsEnum.BlueTeam);
 
@@ -101,22 +103,22 @@ public class DuelManager : Singleton<DuelManager>, IDuelManager
         }
     }
 
-    private void SetFaction(Unit ower, FactionsEnum factionId)
+    private void SetFaction(Character owner, FactionsEnum factionId)
     {
         // change the faction temporarily
-        if (SaveFactions.ContainsKey(ower.Id))
+        if (SaveFactions.ContainsKey(owner.Id))
         {
-            SaveFactions[ower.Id] = ower.Faction.Id;
+            SaveFactions[owner.Id] = owner.Faction.Id;
         }
         else
         {
-            SaveFactions.Add(ower.Id, ower.Faction.Id);
+            SaveFactions.Add(owner.Id, owner.Faction.Id);
         }
 
-        ower.SetFaction(factionId);
+        owner.SetFaction(factionId);
     }
 
-    private void RestoreFaction(Unit owner)
+    private void RestoreFaction(Character owner)
     {
         // restore the fraction
         owner.SetFaction(SaveFactions[owner.Id]);

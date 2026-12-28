@@ -1,5 +1,3 @@
-using System.Numerics;
-
 using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Core.Packets.G2C;
 using AAEmu.Game.Models.Game.Char;
@@ -11,6 +9,8 @@ using AAEmu.Game.Models.StaticValues;
 using AAEmu.Game.Utils;
 
 using NLog;
+using AAEmu.Game.Models.Game.World;
+using Jitter2.LinearMath;
 
 namespace AAEmu.Game.Models.Game.Skills.SkillControllers;
 
@@ -22,7 +22,7 @@ public class LeapSkillController : SkillController
     public int DistanceOffset { get; set; }
 
     private readonly float _calculatedSpeed;
-    private Vector3 _endPosition;
+    private JVector _endPosition;
     public enum LeapDirection
     {
         Both = 0,
@@ -178,7 +178,7 @@ public class LeapSkillController : SkillController
         var (newX, newY, newZ) = World.Transform.PositionAndRotation.AddDistanceToFront(travelDist, targetDist, Owner.Transform.Local.Position, _endPosition);
         Owner.Transform.Local.SetPosition(newX, newY, newZ);
 
-        var updZ = Owner.ParentWorld.Template.GeoData.GetHeight(Owner.Transform.World.Position);
+        var updZ = Owner.ParentWorld.Template.Floor.GetFloor(Owner.Transform.World.Position.X, Owner.Transform.World.Position.Y, Owner.Transform.World.Position.Z, FloorContext.Skill);
         if (Math.Abs(newZ - updZ) < 1f)
             Owner.Transform.Local.SetHeight(updZ);
 
@@ -216,8 +216,8 @@ public class LeapSkillController : SkillController
     /// would land closer) collapse to the owner's current position so the SC ticks
     /// out cleanly without moving the unit. Both is unconstrained.
     /// </summary>
-    internal static Vector3 ApplyDirectionConstraint(
-        LeapDirection direction, Vector3 ownerPos, Vector3 candidateEnd, Vector3 targetPos)
+    internal static JVector ApplyDirectionConstraint(
+        LeapDirection direction, JVector ownerPos, JVector candidateEnd, JVector targetPos)
     {
         var ownerToTarget = MathUtil.CalculateDistance(ownerPos, targetPos, true);
         var endToTarget = MathUtil.CalculateDistance(candidateEnd, targetPos, true);

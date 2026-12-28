@@ -63,6 +63,7 @@ public class ItemManager(ISkillManager skillManager, IItemIdManager itemIdManage
     private Dictionary<uint, uint> _wearableItemLookConverts;
 
     private Dictionary<uint, ItemProcTemplate> _itemProcTemplates;
+    private Dictionary<uint, List<uint>> _itemProcBindings;   // item template id -> proc ids
     private Dictionary<ArmorType, Dictionary<ItemGrade, ArmorGradeBuff>> _armorGradeBuffs;
     private Dictionary<uint, EquipItemSet> _equipItemSets;
     private Dictionary<uint, uint> _defaultDyeIds;
@@ -342,6 +343,12 @@ public class ItemManager(ISkillManager skillManager, IItemIdManager itemIdManage
         return _itemProcTemplates.GetValueOrDefault(templateId);
     }
 
+    // procs bound to an item template (item_proc_bindings)
+    public List<uint> GetItemProcIds(uint itemTemplateId)
+    {
+        return _itemProcBindings.GetValueOrDefault(itemTemplateId) ?? [];
+    }
+
     public List<BonusTemplate> GetUnitModifiers(uint itemId)
     {
         if (_itemUnitModifiers.TryGetValue(itemId, out var modifiers))
@@ -410,7 +417,11 @@ public class ItemManager(ISkillManager skillManager, IItemIdManager itemIdManage
         return true;
     }
 
-    public void Load() => Load(SQLite.CreateConnection());
+    public void Load()
+    {
+        using var connection = SQLite.CreateConnection();
+        Load(connection);
+    }
 
     public void Load(SqliteConnection connection)
     {
@@ -442,6 +453,7 @@ public class ItemManager(ISkillManager skillManager, IItemIdManager itemIdManage
         */
         _itemDoodadTemplates = [];
         _itemProcTemplates = [];
+        _itemProcBindings = [];
         _armorGradeBuffs = [];
         _itemUnitModifiers = [];
         _equipItemSets = [];
@@ -769,6 +781,25 @@ public class ItemManager(ISkillManager skillManager, IItemIdManager itemIdManage
 
                         if (bonus.BuffId != 0 || bonus.ItemProcId != 0)
                             _equipItemSets[id].Bonuses.Add(bonus);
+                    }
+                }
+            }
+
+            using (var command = connection.CreateCommand())
+            {
+                // load item_proc_bindings (upstream never read it, so item procs never existed)
+                command.CommandText = "SELECT * FROM item_proc_bindings";
+                command.Prepare();
+                using (var reader = new SQLiteWrapperReader(command.ExecuteReader()))
+                {
+                    while (reader.Read())
+                    {
+                        var itemId = reader.GetUInt32("item_id");
+                        var procId = reader.GetUInt32("proc_id");
+                        if (!_itemProcBindings.TryGetValue(itemId, out var list))
+                            _itemProcBindings[itemId] = list = [];
+                        if (!list.Contains(procId))
+                            list.Add(procId);
                     }
                 }
             }
@@ -1911,6 +1942,24 @@ public class ItemManager(ISkillManager skillManager, IItemIdManager itemIdManage
                 _removedItems.Remove(itemId);
         }
         return itemId;
+    }
+
+    /// <summary>
+    /// Queues an item's DB row for deletion on the next save WITHOUT freeing its
+    /// runtime id or removing it from the live item list. Used when an item moves
+    /// into a non-persisted (SlotType.None) container such as the BuyBack container,
+    /// so its old persisted row is not reloaded and duplicated on relogin. Because
+    /// Save() deletes queued rows before re-inserting current items, buying the item
+    /// back (which moves it into a persisted container again) still persists correctly.
+    /// </summary>
+    /// <param name="itemId">itemId whose database row should be removed</param>
+    public void MarkItemForDbDeletion(ulong itemId)
+    {
+        lock (_removedItems)
+        {
+            if (itemId != 0 && !_removedItems.Contains(itemId))
+                _removedItems.Add(itemId);
+        }
     }
 
     /// <summary>

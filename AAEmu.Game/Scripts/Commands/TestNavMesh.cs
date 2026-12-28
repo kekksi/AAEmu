@@ -8,6 +8,7 @@ using AAEmu.Game.Models.Game.NPChar;
 using AAEmu.Game.Models.Game.Units;
 using AAEmu.Game.Models.Game.World;
 using AAEmu.Game.Utils.Scripts;
+using Jitter2.LinearMath;
 
 namespace AAEmu.Game.Scripts.Commands;
 
@@ -41,7 +42,7 @@ public class TestNavMesh : ICommand
         Markers.Clear();
     }
 
-    private static void AddDoodadMarker(WorldInstance world, Vector3 pos, uint doodadTemplateId)
+    private static void AddDoodadMarker(WorldInstance world, JVector pos, uint doodadTemplateId)
     {
         var markerDoodad = DoodadManager.Instance.Create(world, 0, doodadTemplateId);
         markerDoodad.Transform.Local.SetPosition(pos);
@@ -76,9 +77,10 @@ public class TestNavMesh : ICommand
         }
         messageOutput.SendMessage($"Reduced:");
         var reducedPath = world.Template.GeoData.ReducePath(foundPath.ToList(), 10).ToList();
+        var surfacePath = world.Template.Floor.ApplyPathWaypointZ(reducedPath).ToList();
         //reducedPath.Insert(0, npc.Transform.World.Position);
         //reducedPath.Add(character.Transform.World.Position);
-        foreach (var v3 in reducedPath)
+        foreach (var v3 in surfacePath)
         {
             messageOutput.SendMessage($"=> {v3}");
             AddDoodadMarker(world, v3, crescentThroneFlagDoodad);

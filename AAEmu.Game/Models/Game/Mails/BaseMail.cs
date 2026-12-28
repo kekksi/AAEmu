@@ -1,4 +1,6 @@
-﻿using AAEmu.Game.Core.Managers;
+﻿using System.Globalization;
+using System.Text;
+using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Core.Managers.World;
 using AAEmu.Game.Core.Packets.G2C;
 using AAEmu.Game.Models.Game.Items;
@@ -50,12 +52,17 @@ public class BaseMail
     /// <returns></returns>
     public bool CanReturnMail()
     {
-        return IsDelivered == false && Header.SenderId != Header.ReceiverId && Header.SenderId > 0 && (MailType == MailType.Normal || MailType == MailType.Express);
+        return IsDelivered == false && !Header.Returned && Header.SenderId != Header.ReceiverId && Header.SenderId > 0 && (MailType == MailType.Normal || MailType == MailType.Express);
     }
 
     public bool ReturnToSender()
     {
         if (!CanReturnMail())
+            return false;
+
+        // The original sender must still exist under the same name (Send() checks this too), otherwise the
+        // mail would be left with swapped sender and receiver but never sent
+        if (NameManager.Instance.GetCharacterId(Header.SenderName) != Header.SenderId)
             return false;
 
         var originalReceiver = WorldManager.Instance.GetCharacterById(Header.ReceiverId);
@@ -70,8 +77,10 @@ public class BaseMail
         ReceiverName = Header.SenderName;
         Header.SenderId = originalReceiverId;
         Header.SenderName = originalReceiverName;
+        Header.Returned = true;
 
-        Send();
+        if (!Send())
+            return false;
 
         if (originalSender != null && originalSender.IsOnline)
             MailManager.Instance.NotifyNewMailByNameIfOnline(this, originalSender.Name);
@@ -104,6 +113,26 @@ public class BaseMail
         Body.BillingAmount = money1Amount;
         Body.MoneyAmount2 = money2Amount;
         Header.Attachments = GetTotalAttachmentCount();
+    }
+
+    /// <summary>
+    /// Escapes a value for use inside a quoted argument of a mail text such as body('...') or title('...').
+    /// The client evaluates these texts as Lua, so a quote, backslash or control character in an item,
+    /// pack or house name would break the call and the mail could not be opened.
+    /// </summary>
+    public static string EscapeLuaString(string value)
+    {
+        var escaped = new StringBuilder();
+        foreach (var ch in value ?? string.Empty)
+        {
+            if (ch is '\'' or '\\')
+                escaped.Append('\\').Append(ch);
+            else if (ch < ' ' || ch == '\u007f')
+                escaped.Append('\\').Append(((int)ch).ToString("D3", CultureInfo.InvariantCulture));
+            else
+                escaped.Append(ch);
+        }
+        return escaped.ToString();
     }
 
     protected void RenumberSlots()

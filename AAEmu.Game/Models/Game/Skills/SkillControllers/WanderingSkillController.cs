@@ -1,5 +1,3 @@
-using System.Numerics;
-
 using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Core.Packets.G2C;
 using AAEmu.Game.Models.Game.NPChar;
@@ -10,6 +8,8 @@ using AAEmu.Game.Models.StaticValues;
 using AAEmu.Game.Utils;
 
 using NLog;
+using AAEmu.Game.Models.Game.World;
+using Jitter2.LinearMath;
 
 namespace AAEmu.Game.Models.Game.Skills.SkillControllers;
 
@@ -17,7 +17,7 @@ public class WanderingSkillController : SkillController
 {
     private static Logger Logger { get; } = LogManager.GetCurrentClassLogger();
 
-    private Vector3 _currentWaypoint;
+    private JVector _currentWaypoint;
     private readonly float _duration;
     private readonly float _changeInterval;
     private DateTime _startTime;
@@ -135,7 +135,7 @@ public class WanderingSkillController : SkillController
         var angle = _random.NextDouble() * 2 * Math.PI;
         var dist = 5f + (float)(_random.NextDouble() * 5f);
 
-        _currentWaypoint = new Vector3(
+        _currentWaypoint = new JVector(
             currentPos.X + (float)(Math.Cos(angle) * dist),
             currentPos.Y + (float)(Math.Sin(angle) * dist),
             currentPos.Z);
@@ -165,7 +165,7 @@ public class WanderingSkillController : SkillController
             travelDist, distToWaypoint, currentPos, _currentWaypoint);
         Owner.Transform.Local.SetPosition(newX, newY, newZ);
 
-        var updZ = Owner.ParentWorld.Template.GeoData.GetHeight(Owner.Transform.World.Position);
+        var updZ = Owner.ParentWorld.Template.Floor.GetFloor(Owner.Transform.World.Position.X, Owner.Transform.World.Position.Y, Owner.Transform.World.Position.Z, FloorContext.Skill);
         if (updZ > 0 && Math.Abs(newZ - updZ) < 3f)
             Owner.Transform.Local.SetHeight(updZ);
 

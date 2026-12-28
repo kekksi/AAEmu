@@ -29,6 +29,7 @@ using AAEmu.Game.Utils;
 using MySql.Data.MySqlClient;
 
 using NLog;
+using Jitter2.LinearMath;
 
 namespace AAEmu.Game.Core.Managers;
 
@@ -159,8 +160,8 @@ public class HousingManager(
                         house.CoOwnerId = reader.GetUInt32("co_owner");
                         house.Name = reader.GetString("name");
                         house.Transform = new Transform(house, null,
-                            new Vector3(reader.GetFloat("x"), reader.GetFloat("y"), reader.GetFloat("z")),
-                            new Vector3(reader.GetFloat("roll"), reader.GetFloat("pitch"), reader.GetFloat("yaw"))
+                            new JVector(reader.GetFloat("x"), reader.GetFloat("y"), reader.GetFloat("z")),
+                            new JVector(reader.GetFloat("roll"), reader.GetFloat("pitch"), reader.GetFloat("yaw"))
                         );
                         house.Transform.InstanceId = house.ParentWorld.Id; // Just to be sure
                         house.Transform.ZoneId = worldManager.GetZoneId(house.ParentWorld.Template, house.Transform.World.Position.X, house.Transform.World.Position.Y);
@@ -571,7 +572,7 @@ public class HousingManager(
         // can be offset.
         // To make the server and client agree on the rotation, we convert the float zRot to a sbyte, then back to a float.
         // The server then knows the rotation as one of the 256 unique rotations that the client can be sent.
-        var (_, _, yaw) = PositionAndRotation.ToRollPitchYawSBytes(new Vector3(0, 0, zRot));
+        var (_, _, yaw) = PositionAndRotation.ToRollPitchYawSBytes(new JVector(0, 0, zRot));
         zRot = PositionAndRotation.FromRollPitchYawSBytes(0, 0, yaw).Z;
         house.Transform.Local.SetRotation(0, 0, zRot);
 
@@ -1185,7 +1186,7 @@ public class HousingManager(
                     house.Template.GardenRadius * yMultiplier + house.Transform.World.Position.Y,
                     +house.Transform.World.Position.Z);
                 // adjust height to the floor
-                doodad.Transform.Local.SetHeight(doodad.ParentWorld.Template.GeoData.GetHeight(doodad.Transform.World.Position));// worldManager.GetHeight(doodad.Transform)));
+                doodad.Transform.Local.SetHeight(doodad.ParentWorld.Template.Floor.GetFloor(doodad.Transform.World.Position.X, doodad.Transform.World.Position.Y, doodad.Transform.World.Position.Z, FloorContext.Spawn));// worldManager.GetHeight(doodad.Transform)));
                 doodad.Transform.Local.SetZRotation(zRot);
                 //doodad.Transform.WorldId = world.Template.Id;
                 doodad.Transform.InstanceId = world.Id;
@@ -1296,10 +1297,10 @@ public class HousingManager(
                         SenderName = ".houseSellCancel"
                     },
                     ReceiverName = nameManager.GetCharacterName(house.OwnerId),
-                    Title = "title(" + zoneManager.GetZoneByKey(house.Transform.ZoneId)?.GroupId.ToString() + ",'" + house.Name + "')",
+                    Title = "title(" + zoneManager.GetZoneByKey(house.Transform.ZoneId)?.GroupId.ToString() + ",'" + BaseMail.EscapeLuaString(house.Name) + "')",
                     Body =
                     {
-                        Text = "body('" + house.Name + "', " + Item.AppraisalCertificate.ToString() + ", " + certAmount.ToString() + ")"
+                        Text = "body('" + BaseMail.EscapeLuaString(house.Name) + "', " + Item.AppraisalCertificate.ToString() + ", " + certAmount.ToString() + ")"
                     }
                 };
                 mail.Body.Attachments.AddRange(addedItems);
@@ -1413,10 +1414,10 @@ public class HousingManager(
                 SenderName = ".houseBought"
             },
             ReceiverName = character.Name,
-            Title = "title(" + zoneManager.GetZoneByKey(house.Transform.ZoneId)?.GroupId.ToString() + ",'" + house.Name + "')",
+            Title = "title(" + zoneManager.GetZoneByKey(house.Transform.ZoneId)?.GroupId.ToString() + ",'" + BaseMail.EscapeLuaString(house.Name) + "')",
             Body =
             {
-                Text = "body('" + previousOwnerName + "', '" + house.Name + "', " + house.SellPrice.ToString() + ")",
+                Text = "body('" + BaseMail.EscapeLuaString(previousOwnerName) + "', '" + BaseMail.EscapeLuaString(house.Name) + "', " + house.SellPrice.ToString() + ")",
                 SendDate = DateTime.UtcNow,
                 RecvDate = DateTime.UtcNow.AddMilliseconds(1)
             }
@@ -1433,10 +1434,10 @@ public class HousingManager(
                 SenderName = ".houseSold"
             },
             ReceiverName = previousOwnerName,
-            Title = "title('" + character.Name + "','" + house.Name + "')",
+            Title = "title('" + BaseMail.EscapeLuaString(character.Name) + "','" + BaseMail.EscapeLuaString(house.Name) + "')",
             Body =
             {
-                Text = "body('" + character.Name + "', '" + house.Name + "', " + house.SellPrice.ToString() + ")",
+                Text = "body('" + BaseMail.EscapeLuaString(character.Name) + "', '" + BaseMail.EscapeLuaString(house.Name) + "', " + house.SellPrice.ToString() + ")",
                 CopperCoins = (int)house.SellPrice, // add the money
                 SendDate = DateTime.UtcNow,
                 RecvDate = DateTime.UtcNow.AddMilliseconds(1)
@@ -1517,7 +1518,7 @@ public class HousingManager(
     /// <param name="parentObjId"></param>
     /// <param name="itemId"></param>
     /// <returns></returns>
-    public bool DecorateHouse(Character player, ushort houseTlId, uint designId, Vector3 pos, Quaternion quat, uint parentObjId, ulong itemId)
+    public bool DecorateHouse(Character player, ushort houseTlId, uint designId, JVector pos, Quaternion quat, uint parentObjId, ulong itemId)
     {
         // Check Player
         if (player == null)

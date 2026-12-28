@@ -70,7 +70,18 @@ Example:
 
 ### `GeoDataMode`
 - **Type**: `boolean`
-- **Description**: Enables loading GeoData/NavMesh (dungeons/navigation).
+- **Description**: Enables loading GeoData/NavMesh and A* pathfinding. Does **not** select floor height — see `FloorPolicy`.
+
+### `FloorPolicy`
+- **Type**: `string` (`ByZHint` | `Legacy`; obsolete alias `TerrainFirst` = `ByZHint`)
+- **Default**: `ByZHint`
+- **Description**: Floor Z policy for units. `ByZHint` picks among heightmap + nav-surface candidates nearest to unit Z (`zHint`) in a vertical window — **not terrain-only** (outdoor #1425 and caves/multi-floor #1033). `Legacy` prefers nearest `.bai` node (pre-split; rollback). Independent of `GeoDataMode`. Obsolete JSON key `FloorSource` maps to the same setting.
+
+### `FloorDebug`
+- **Type**: `boolean`
+- **Default**: `false`
+- **Description**: When `true`, FloorQuery writes a Debug log line per sample (`mode` / `src` / terrain / nav / floor). GM: `/world set floordebug true`.
+- **Verification**: `bash Scripts/find-floor-mismatch.sh --summary` (exit 0 = suspects, 1 = OK). Large `deltaNav` outdoors after `ByZHint` is expected.
 
 ### `PreLoadTerrain`
 - **Type**: `boolean`
@@ -115,6 +126,42 @@ Examples:
 {
   "World": {
     "WindModel": "Realistic"
+  }
+}
+```
+
+## Sea weather (marine events)
+
+### `SeaWeatherModel`
+- **Type**: `string`
+- **Path**: `World.SeaWeatherModel`
+- **What it affects**: ship-side behavior while marine weather doodads are active (storm cloud / whirlpool). It does **not** control spawn locations; those are driven by marine-weather spawners (marker template `2768`) in world spawn data.
+- **Allowed values**:
+  - **`Official`**: retail-like (default).
+    - keeps the **retail-like slowdown** behavior in storms;
+    - whirlpool pull (buff-driven drift toward active whirlpools) still applies.
+  - **`Realistic`**: advanced / more immersive.
+    - keeps the **retail-like slowdown** behavior in storms;
+    - enables additional ship-in-storm behavior when the storm buff is active:
+      - blocks firing **ship cannons** while in storm (harpoon is not blocked);
+      - automatically turns on ship lamps (front/rear) while in storm;
+      - forces the client time-of-day display to **02:00** while the storm buff is active.
+    - whirlpool pull remains enabled (same as `Official`).
+
+Examples:
+
+```json
+{
+  "World": {
+    "SeaWeatherModel": "Official"
+  }
+}
+```
+
+```json
+{
+  "World": {
+    "SeaWeatherModel": "Realistic"
   }
 }
 ```

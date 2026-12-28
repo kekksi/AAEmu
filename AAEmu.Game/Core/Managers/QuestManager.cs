@@ -43,6 +43,7 @@ public partial class QuestManager(ITaskManager taskManager, IZoneManager zoneMan
     private readonly Dictionary<uint, List<uint>> _groupItems = [];
     private readonly Dictionary<uint, List<uint>> _groupNpcs = [];
     private readonly Dictionary<uint, QuestComponentTemplate> _componentTemplates = [];
+    private readonly Dictionary<uint, uint> _itemAcceptQuests = []; // item_accept_quests: itemId -> questId
     public Dictionary<uint, Dictionary<uint, QuestTimeoutTask>> QuestTimeoutTask { get; } = [];
     private Queue<Quest> EvaluationQueue { get; } = new();
     private readonly object _evaluationQueueLock = new();
@@ -163,7 +164,16 @@ public partial class QuestManager(ITaskManager taskManager, IZoneManager zoneMan
                 var quest = EvaluationQueue.Dequeue();
                 quest.StartingEvaluation();
                 Logger.Info($"DoQueuedEvaluations, {quest.Owner.Name} ({quest.Owner.Id}), Quest {quest.TemplateId}");
-                var currentResult = quest.RunCurrentStep();
+                // one quest throwing here left the rest of the queue un-run, and EnqueueEvaluation
+                // only schedules a new run when the queue is empty, so quest evaluation could stall for every player. Log and go on.
+                try
+                {
+                    var currentResult = quest.RunCurrentStep();
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error(ex, $"DoQueuedEvaluations failed for {quest.Owner?.Name} ({quest.Owner?.Id}), Quest {quest.TemplateId}");
+                }
             }
         }
     }
@@ -252,6 +262,7 @@ public partial class QuestManager(ITaskManager taskManager, IZoneManager zoneMan
             LoadDetailQuestActTemplates(connection);
             LoadQuestItemGroups(connection);
             LoadQuestMonsterNpcs(connection);
+            LoadItemAcceptQuests(connection); // item_accept_quests
 
             UpdateQuestComponentActs();
         }
@@ -271,43 +282,6 @@ public partial class QuestManager(ITaskManager taskManager, IZoneManager zoneMan
     /// <returns>Quest Id the item is supposed to start</returns>
     public uint GetQuestIdFromStarterItem(uint itemTemplateId)
     {
-        // This is a very ugly reverse search function
-        foreach (var actTemplate in _actTemplatesByDetailType["QuestActConAcceptItem"].Values)
-        {
-            if (actTemplate is not QuestActConAcceptItem actAcceptItem)
-                continue;
-            if (actAcceptItem.ItemId != itemTemplateId)
-                continue;
-
-            // find quest_acts data
-            foreach (var actList in _actsByComponent.Values)
-            {
-                foreach (var questAct in actList)
-                {
-                    if (questAct.DetailType == "QuestActConAcceptItem" && questAct.DetailId == actAcceptItem.DetailId)
-                    {
-                        // Use component Id to check if it's a starter, and return contextId (QuestId)
-                        foreach (var (questId, questContext) in _questTemplates)
-                        {
-                            if (questContext.Components.TryGetValue(questAct.ParentComponent.Id, out var questComponent) &&
-                                questComponent.KindId == QuestComponentKind.Start)
-                                return questId;
-                        }
-                    }
-                }
-            }
-        }
-
-        return 0;
-    }
-
-    /// <summary>
-    /// Simplified version of GetQuestIdFromStarterItem
-    /// </summary>
-    /// <param name="itemTemplateId">Item id</param>
-    /// <returns>Gets the target quest which accepts the item</returns>
-    public uint GetQuestIdFromStarterItemNew(uint itemTemplateId)
-    {
         foreach (var foundActs in _actTemplatesByDetailType["QuestActConAcceptItem"].Values.Where(qAcceptItem => qAcceptItem is QuestActConAcceptItem questActConAcceptItem && questActConAcceptItem.ItemId == itemTemplateId))
         {
             var matchingAct = _actTemplatesByDetailType["QuestActConAcceptItem"].Values
@@ -317,7 +291,35 @@ public partial class QuestManager(ITaskManager taskManager, IZoneManager zoneMan
             if (matchingAct != null)
                 return matchingAct.ParentComponent?.ParentQuestTemplate?.Id ?? 0;
         }
+
+        // item_accept_quests: some starter items (e.g. 30863) have no QuestActConAcceptItem, so
+        // the lookup above found nothing and AcceptQuestEffect fell back to skill 11141's generic quest 28 (which needs an NPC
+        // and never started). Use the client's item_accept_quests row instead, but only if that quest exists in this data and
+        // its Start step has no acceptor check that an item-started quest can never pass: a different starter item (e.g.
+        // 29837-29840 -> 5402 wants item 28126), an NPC (30339 -> 5685), a sphere (28620 -> 5491), a doodad or a skill.
+        // Accepting such a quest would only leave it stuck at its Start step, so those keep the old behaviour.
+        if (_itemAcceptQuests.TryGetValue(itemTemplateId, out var questId) &&
+            _questTemplates.TryGetValue(questId, out var fallbackQuest) &&
+            !fallbackQuest.GetComponents(QuestComponentKind.Start).SelectMany(c => c.ActTemplates).Any(act =>
+                (act is QuestActConAcceptItem acceptItem && acceptItem.ItemId != itemTemplateId) ||
+                (act is QuestActConAcceptItemGain acceptItemGain && acceptItemGain.ItemId != itemTemplateId) ||
+                act is QuestActConAcceptNpc or QuestActConAcceptNpcEmotion or QuestActConAcceptNpcKill or
+                    QuestActConAcceptSphere or QuestActConAcceptDoodad or QuestActConAcceptSkill))
+            return questId;
         return 0;
+    }
+
+    // item_accept_quests: client table item_id -> quest_id (first row per item wins)
+    private void LoadItemAcceptQuests(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT * FROM item_accept_quests";
+        command.Prepare();
+        using var reader = new SQLiteWrapperReader(command.ExecuteReader());
+        while (reader.Read())
+        {
+            _itemAcceptQuests.TryAdd(reader.GetUInt32("item_id"), reader.GetUInt32("quest_id"));
+        }
     }
 
     /// <summary>

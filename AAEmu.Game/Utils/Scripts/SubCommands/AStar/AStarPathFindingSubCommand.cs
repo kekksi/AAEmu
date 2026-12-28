@@ -1,8 +1,8 @@
 ﻿using System.Drawing;
-using System.Numerics;
 using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Models.Game.Char;
 using AAEmu.Game.Models.Game.NPChar;
+using Jitter2.LinearMath;
 
 namespace AAEmu.Game.Utils.Scripts.SubCommands.AStar;
 
@@ -28,14 +28,14 @@ public class AStarPathFindingSubCommand : SubCommandBase
         }
 
         //if (PathNode.pos1.X > 0 && PathNode.pos1.Y > 0 && PathNode.pos2.X > 0 && PathNode.pos2.Y > 0)
-        if (npc.Ai.PathNode.StartPointPos != Vector3.Zero && npc.Ai.PathNode.EndPointPos != Vector3.Zero)
+        if (npc.Ai.PathNode.StartPointPos != JVector.Zero && npc.Ai.PathNode.EndPointPos != JVector.Zero)
         {
             npc.Ai.PathNode.ZoneKey = character.Transform.ZoneId;
             var resList = npc.Ai.PathNode.FindPath(npc.ParentWorld, npc.Ai.PathNode.StartPointPos, npc.Ai.PathNode.EndPointPos);
             if (resList.Count > 0 && npc.Ai.PathNode.StartPointPos != resList[0]) // Skip the first node in this list if not on it
                 resList.RemoveAt(0);
             var reducedList = npc.ParentWorld.Template.GeoData.ReducePath(resList, 10);
-            npc.Ai.PathNode.FoundPath = reducedList;
+            npc.Ai.PathNode.FoundPath = npc.ParentWorld.Template.Floor.ApplyPathWaypointZ(reducedList);
 
             character.SendMessage($"AStar: points found Total: {resList?.Count ?? 0}");
             for (var i = 0; i < resList.Count; i++)

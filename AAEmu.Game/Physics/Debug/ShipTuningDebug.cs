@@ -1,7 +1,6 @@
 #nullable enable
 
 using System.Collections.Concurrent;
-using System.Numerics;
 
 using AAEmu.Game.Physics;
 using AAEmu.Game.Utils;
@@ -105,7 +104,7 @@ public static class ShipTuningDebug
     private static uint GetAxisBeamMarkerTemplateId() => 0; // firecracker_blue (assumed adjacent id)
 
     /// <summary>
-    /// EN: Axis marker for +Up (local +Y). Default id <c>28</c> (same id as shore marker; change if you need a distinct look). Disable with <see cref="AxisMarkersEnabled"/> or return <c>0</c>.
+    /// EN: Axis marker for +Up (local +Z). Default id <c>28</c> (same id as shore marker; change if you need a distinct look). Disable with <see cref="AxisMarkersEnabled"/> or return <c>0</c>.
     /// RU: Маркер оси +Up (локальная +Y). По умолчанию id <c>28</c> (тот же id, что у берега; поменяй, если нужен другой вид). Выключение — <see cref="AxisMarkersEnabled"/> или <c>return 0</c>.
     /// </summary>
     public static uint AxisUpMarkerTemplateId => GetAxisUpMarkerTemplateId();
@@ -204,8 +203,12 @@ public static class ShipTuningDebug
         }
     }
 
-    /// <summary>Half-extents (phys local X,Y,Z), box center and rotation in game space — same basis as <see cref="ShipController.Build"/>.</summary>
-    private readonly record struct MassBoxGameGeometry(float Hx, float Hy, float Hz, Vector3 CenterGame, Matrix4x4 RotGame);
+    /// <summary>Half-extents (local X = beam, Y = length, Z = height), box center and hull orientation — same basis as <see cref="ShipController.Build"/>.</summary>
+    private readonly record struct MassBoxGameGeometry(float Hx, float Hy, float Hz, JVector Center, JQuaternion Orientation)
+    {
+        /// <summary>World position of a point given in the hull's local axes, relative to the mass-box center.</summary>
+        public JVector ToWorld(in JVector local) => Center + JVector.Transform(local, Orientation);
+    }
 
     private static bool TryGetMassBoxGameGeometry(Slave ship, out MassBoxGameGeometry geo)
     {
@@ -217,40 +220,37 @@ public static class ShipTuningDebug
 
         var scale = MathF.Max(0.01f, ship.Scale);
         var hx = model.MassBoxSizeX * scale * 0.5f;
-        var hy = ShipController.ShipMassBoxDefaults.GetSizeZ(model.MassBoxSizeZ) * scale * 0.5f;
-        var hz = model.MassBoxSizeY * scale * 0.5f;
-        var rotGame = GetTransformRotationMatrix(ship.Transform.Local.Rotation);
-        var posGame0 = rb.Position.ToVector();
-        var offsetLocalPhys = new JVector(
+        var hy = model.MassBoxSizeY * scale * 0.5f;
+        var hz = ShipController.ShipMassBoxDefaults.GetSizeZ(model.MassBoxSizeZ) * scale * 0.5f;
+        var offsetLocal = new JVector(
             model.MassCenterX * scale,
-            ShipController.ShipMassBoxDefaults.GetCenterZ(model.MassCenterZ, model.MassBoxSizeZ) * scale,
-            model.MassCenterY * scale);
-        var offsetLocalGame = offsetLocalPhys.ToVector();
-        var centerGame = posGame0 + Vector3.TransformNormal(offsetLocalGame, rotGame);
-        geo = new MassBoxGameGeometry(hx, hy, hz, centerGame, rotGame);
+            model.MassCenterY * scale,
+            ShipController.ShipMassBoxDefaults.GetCenterZ(model.MassCenterZ, model.MassBoxSizeZ) * scale);
+        var center = rb.Position + JVector.Transform(offsetLocal, rb.Orientation);
+        geo = new MassBoxGameGeometry(hx, hy, hz, center, rb.Orientation);
         return true;
     }
 
-    private static void FillMassBoxLocalCornersGame(float hx, float hy, float hz, Span<Vector3> corners)
+    private static void FillMassBoxLocalCornersGame(float hx, float hy, float hz, Span<JVector> corners)
     {
-        corners[0] = new JVector(+hx, +hy, +hz).ToVector();
-        corners[1] = new JVector(+hx, +hy, -hz).ToVector();
-        corners[2] = new JVector(+hx, -hy, +hz).ToVector();
-        corners[3] = new JVector(+hx, -hy, -hz).ToVector();
-        corners[4] = new JVector(-hx, +hy, +hz).ToVector();
-        corners[5] = new JVector(-hx, +hy, -hz).ToVector();
-        corners[6] = new JVector(-hx, -hy, +hz).ToVector();
-        corners[7] = new JVector(-hx, -hy, -hz).ToVector();
+        corners[0] = new JVector(+hx, +hy, +hz);
+        corners[1] = new JVector(+hx, +hy, -hz);
+        corners[2] = new JVector(+hx, -hy, +hz);
+        corners[3] = new JVector(+hx, -hy, -hz);
+        corners[4] = new JVector(-hx, +hy, +hz);
+        corners[5] = new JVector(-hx, +hy, -hz);
+        corners[6] = new JVector(-hx, -hy, +hz);
+        corners[7] = new JVector(-hx, -hy, -hz);
     }
 
-    private static void GetMassBoxWorldVerticalExtent(in MassBoxGameGeometry g, Span<Vector3> cornerScratch, out float minZ, out float maxZ)
+    private static void GetMassBoxWorldVerticalExtent(in MassBoxGameGeometry g, Span<JVector> cornerScratch, out float minZ, out float maxZ)
     {
         FillMassBoxLocalCornersGame(g.Hx, g.Hy, g.Hz, cornerScratch);
         minZ = float.PositiveInfinity;
         maxZ = float.NegativeInfinity;
         for (var i = 0; i < MassBoxCornerCount; i++)
         {
-            var w = g.CenterGame + Vector3.TransformNormal(cornerScratch[i], g.RotGame);
+            var w = g.ToWorld(cornerScratch[i]);
             if (w.Z < minZ) minZ = w.Z;
             if (w.Z > maxZ) maxZ = w.Z;
         }
@@ -397,12 +397,12 @@ public static class ShipTuningDebug
         var hxE = geo.Hx + extra;
         var hyE = geo.Hy + extra;
 
-        // +Length / +Beam / +Up: local +Z / +X / +Y of physics box (see ShipController.Build).
-        var posLen = geo.CenterGame + Vector3.TransformNormal(new JVector(0f, 0f, hzE).ToVector(), geo.RotGame);
-        var posBeam = geo.CenterGame + Vector3.TransformNormal(new JVector(hxE, 0f, 0f).ToVector(), geo.RotGame);
-        var posUp = geo.CenterGame + Vector3.TransformNormal(new JVector(0f, hyE, 0f).ToVector(), geo.RotGame);
+        // +Length / +Beam / +Up: local +Y / +X / +Z of physics box (see ShipController.Build).
+        var posLen = geo.ToWorld(new JVector(0f, hyE, 0f));
+        var posBeam = geo.ToWorld(new JVector(hxE, 0f, 0f));
+        var posUp = geo.ToWorld(new JVector(0f, 0f, hzE));
 
-        Span<Vector3> cornerScratch = stackalloc Vector3[MassBoxCornerCount];
+        Span<JVector> cornerScratch = stackalloc JVector[MassBoxCornerCount];
         GetMassBoxWorldVerticalExtent(in geo, cornerScratch, out var minZ, out var maxZ);
 
         if (setLen != null)
@@ -475,11 +475,11 @@ public static class ShipTuningDebug
             set.TemplateId = templateId;
         }
 
-        Span<Vector3> localCorners = stackalloc Vector3[MassBoxCornerCount];
+        Span<JVector> localCorners = stackalloc JVector[MassBoxCornerCount];
         FillMassBoxLocalCornersGame(geo.Hx, geo.Hy, geo.Hz, localCorners);
         for (var i = 0; i < MassBoxCornerCount; i++)
         {
-            var posGame = geo.CenterGame + Vector3.TransformNormal(localCorners[i], geo.RotGame);
+            var posGame = geo.ToWorld(localCorners[i]);
             UpdateMarker(ship.ParentWorld, set, i, templateId, zoneId, posGame);
         }
     }
@@ -576,10 +576,10 @@ public static class ShipTuningDebug
                     set.TemplateId = templateId;
                 }
 
-                UpdateMarker(ship.ParentWorld, set, 0, templateId, zoneId, new Vector3(probeX, probeY, floorZ));
-                UpdateMarker(ship.ParentWorld, set, 1, templateId, zoneId, new Vector3(cliffX, cliffY, cliffZ));
-                UpdateMarker(ship.ParentWorld, set, 2, templateId, zoneId, new Vector3(boatCenterX, boatCenterY, boatBottomZ));
-                UpdateMarker(ship.ParentWorld, set, 3, templateId, zoneId, new Vector3(probeX, probeY, waterSurfaceZ));
+                UpdateMarker(ship.ParentWorld, set, 0, templateId, zoneId, new JVector(probeX, probeY, floorZ));
+                UpdateMarker(ship.ParentWorld, set, 1, templateId, zoneId, new JVector(cliffX, cliffY, cliffZ));
+                UpdateMarker(ship.ParentWorld, set, 2, templateId, zoneId, new JVector(boatCenterX, boatCenterY, boatBottomZ));
+                UpdateMarker(ship.ParentWorld, set, 3, templateId, zoneId, new JVector(probeX, probeY, waterSurfaceZ));
             }
         }
 
@@ -600,7 +600,7 @@ public static class ShipTuningDebug
 
     #region Marker spawn & lifecycle
 
-    private static void UpdateMarker(AAEmu.Game.Models.Game.World.WorldInstance world, MarkerSet set, int idx, uint templateId, uint zoneId, Vector3 pos)
+    private static void UpdateMarker(AAEmu.Game.Models.Game.World.WorldInstance world, MarkerSet set, int idx, uint templateId, uint zoneId, JVector pos)
     {
         var g = set.Markers[idx];
         if (g is null || g.ParentWorld != world)
@@ -634,7 +634,7 @@ public static class ShipTuningDebug
 
         g.Transform.Local.SetPosition(pos.X, pos.Y, pos.Z);
         g.Transform.FinalizeTransform();
-        g.Vel = Vector3.Zero;
+        g.Vel = JVector.Zero;
         g.Time = (uint)(DateTime.UtcNow - DateTime.UtcNow.Date).TotalMilliseconds;
         g.BroadcastPacket(new SCGimmickMovementPacket(g), false);
     }
@@ -688,15 +688,6 @@ public static class ShipTuningDebug
     private static bool CanReceive(Character c)
     {
         return CharacterManager.Instance.GetEffectiveAccessLevel(c) >= MinAccessLevel;
-    }
-
-    private static Matrix4x4 GetTransformRotationMatrix(Vector3 rpy)
-    {
-        // Use the project's own Euler->Quaternion conversion.
-        // PositionAndRotation stores Euler as (roll=X, pitch=Y, yaw=Z) in radians,
-        // with yaw around +Z (up). This matches how Transform is intended to behave.
-        var q = Quaternion.Normalize(PositionAndRotation.ToQuaternion(rpy));
-        return Matrix4x4.CreateFromQuaternion(q);
     }
 
     #endregion

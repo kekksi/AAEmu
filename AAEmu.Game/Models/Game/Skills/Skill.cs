@@ -1,5 +1,3 @@
-using System.Numerics;
-
 using AAEmu.Commons.Utils;
 using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Core.Managers.Id;
@@ -30,6 +28,7 @@ using AAEmu.Game.Models.Tasks.Skills;
 using AAEmu.Game.Utils;
 
 using NLog;
+using Jitter2.LinearMath;
 
 #pragma warning disable IDE0079 // Remove unnecessary suppression
 
@@ -54,6 +53,16 @@ public class Skill
     /// Multiplier that can be added as an additional modifier to casting times
     /// </summary>
     public float CastTimeMultiplier { get; set; } = 1f;
+    public bool IsProc { get; set; }   // cast by an item proc: its damage rolls no procs
+
+    /// <summary>
+    /// True for an effect that comes from an item proc: from the proc skill itself, or from a buff that the proc
+    /// skill applied (buff ticks and buff triggers pass the buff as CastBuff, and their EffectSource has no skill).
+    /// </summary>
+    public static bool IsFromProc(Skill skill, CastAction castObj)
+    {
+        return skill?.IsProc == true || castObj is CastBuff { Buff.Skill.IsProc: true };
+    }
 
     /// <summary>Counter for auto-attack animation cycling (incremented each attack)</summary>
     public int AutoAttackIndex { get; set; }
@@ -98,6 +107,8 @@ public class Skill
         // Cast character for future reference
         var character = caster as Character;
         var cooldownOwner = character ?? caster.GetOwnerCharacter();
+        if (character != null)
+            character.SkillCancelled = false;
 
         unit.ConditionChance = true;
 
@@ -582,8 +593,8 @@ public class Skill
                             // Hit in basis unit's local frame (e.g. harpoon on hull); Pos* are not world meters.
                             var basisRot = basisUnit.Transform.World.ToQuaternion();
                             var basisScale = basisUnit.Scale;
-                            var localHit = new Vector3(positionTarget.PosX, positionTarget.PosY, positionTarget.PosZ);
-                            var worldHit = Vector3.Transform(localHit * basisScale, basisRot) + basisUnit.Transform.World.Position;
+                            var localHit = new JVector(positionTarget.PosX, positionTarget.PosY, positionTarget.PosZ);
+                            var worldHit = JVector.Transform(localHit * basisScale, basisRot) + basisUnit.Transform.World.Position;
                             positionUnit.Transform.Local.SetPosition(worldHit.X, worldHit.Y, worldHit.Z);
                         }
                         else
@@ -934,7 +945,18 @@ public class Skill
             var units = WorldManager.GetAround<BaseUnit>(targetSelf, Template.TargetAreaRadius, true);
             if (Template.TargetSelection == SkillTargetSelection.Source)
                 units.Add(targetSelf); // Add main target as well
+            // GetAround() leaves out the unit it is centred on, so an "any unit" skill aimed at a unit
+            // with an area around it never reached the aimed unit itself (Flash Bomb skill 17059 on High Priestess 10457 did nothing)
+            else if (Template.TargetSelection == SkillTargetSelection.Target && Template.TargetType == SkillTargetType.AnyUnit &&
+                     targetSelf is Unit && targetSelf.ObjId != caster.ObjId)
+                units.Add(targetSelf);
             units = FilterAoeUnits(caster, units).ToList();
+            // since #1139 (ship skill workaround) a Target-selection AoE skill no longer
+            // includes its main target. GetAround() skips the doodad itself, so doodad skills with a radius
+            // (e.g. 15724 "Set Bomb" on Small Anima Injector 3575, 12403, 14598) never applied their InteractionEffect
+            // to the doodad: no phase change, no quest progress. Put the targeted doodad back for doodad-target skills only.
+            if (Template.TargetType == SkillTargetType.Doodad && targetSelf is Doodad && !units.Contains(targetSelf))
+                units.Insert(0, targetSelf);
 
             possibleTargets.AddRange(units);
             // TODO : Need to check if this is needed
@@ -1040,6 +1062,12 @@ public class Skill
             {
                 case SkillEffectApplicationMethod.Target:
                     effectedTargets = possibleTargets;//keep target
+                    // an area (target_area_radius > 0) skill aimed at a doodad
+                    // collects the units *around* the doodad (GetAround skips the doodad itself), so its InteractionEffect
+                    // never reached the clicked doodad: no phase change and no quest OnInteraction event (quests 2416, 626,
+                    // 527 and the other fake-use skills 11339/14032/14598/...). Give the InteractionEffect the doodad itself.
+                    if (effect.Template is InteractionEffect && Template.TargetAreaRadius > 0 && targetSelf is Doodad && !possibleTargets.Contains(targetSelf))
+                        effectedTargets = possibleTargets.Prepend(targetSelf).ToList();
                     break;
                 case SkillEffectApplicationMethod.Source:
                     effectedTargets.Add(caster);//Diff between Source and SourceOnce?
@@ -1273,7 +1301,11 @@ public class Skill
                 {
                     // для квеста 3478, требуется чтобы caster был Npc
                     // для квеста 3993 должен выполняться эффект, а он прерывался из-за неправильного сравнения!
-                    var npc = caster.ParentWorld.GetNpcByTemplateId(nsse.NpcId);
+                    // when the caster is itself the NPC to remove (High Priestess 10457 casting 17134), use it;
+                    // GetNpcByTemplateId() returns the first NPC of that template in the whole world, often another priestess
+                    var npc = caster is Npc casterNpc && casterNpc.TemplateId == nsse.NpcId
+                        ? casterNpc
+                        : caster.ParentWorld.GetNpcByTemplateId(nsse.NpcId);
                     var effectiveNpc = npc ?? target as Npc;
 
                     // If we have an effective NPC and it is dead, skip the effect - KillNPCWithoutCorpse happens before death

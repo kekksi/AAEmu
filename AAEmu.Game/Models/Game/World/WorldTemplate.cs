@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Numerics;
 using AAEmu.Game.Core.Managers;
 using AAEmu.Game.Core.Managers.World;
 using AAEmu.Game.IO;
@@ -9,6 +8,7 @@ using AAEmu.Game.Models.Game.World.Xml;
 using AAEmu.Game.Models.Game.World.Zones;
 using AAEmu.Game.Utils;
 using NLog;
+using Jitter2.LinearMath;
 
 namespace AAEmu.Game.Models.Game.World;
 
@@ -96,9 +96,14 @@ public class WorldTemplate
     public Dictionary<uint, List<Area>> HousingZones { get; set; } = []; 
 
     /// <summary>
-    /// Handles navmesh data
+    /// Handles navmesh data (pathfinding / .bai). Not the floor-Z authority — see <see cref="Floor"/>.
     /// </summary>
     public AiGeoDataManager GeoData { get; set; }
+
+    /// <summary>
+    /// Floor height queries (terrain / nav surface / legacy). Separate from pathfinding.
+    /// </summary>
+    public FloorQuery Floor { get; set; }
 
     /// <summary>
     /// ZoneKey, BaiLoader
@@ -232,10 +237,10 @@ public class WorldTemplate
         }
     }
 
-    public BaseBaiLoader GetBaiByPos(Vector3 pos)
+    public BaseBaiLoader GetBaiByPos(JVector pos)
     {
         if (ZoneBaiLoader.Count > 0)
-            return ZoneBaiLoader.Values.First(); // TODO: Pick the actually correct zone
+            return GetZoneBaiByPos(pos);
 
         // First verify if target cell is loaded
         var cellPos = pos.ToCellIndex();
@@ -244,5 +249,53 @@ public class WorldTemplate
         // Return value from the main paths dictionary
         var pathsPos = pos.ToPathsIndex();
         return PathBaiLoader.GetValueOrDefault(((uint)pathsPos.Item1, (uint)pathsPos.Item2));
+    }
+
+    /// <summary>
+    /// Resolves zone-scoped .bai for instance/dungeon worlds (see also <see cref="WorldCell.LoadBaiFiles"/>).
+    /// </summary>
+    private BaseBaiLoader GetZoneBaiByPos(JVector pos)
+    {
+        var sx = (int)(pos.X / WorldManager.REGION_SIZE);
+        var sy = (int)(pos.Y / WorldManager.REGION_SIZE);
+
+        if (ValidRegion(sx, sy))
+        {
+            var zoneKey = ZoneKeyByRegions[sx, sy];
+            if (ZoneBaiLoader.TryGetValue(zoneKey, out var bai))
+                return bai;
+
+            Logger.Warn(
+                "WorldTemplate {0} has zone BAI loaded ({1} zones), but no loader for region zoneKey {2} at ({3:0.#},{4:0.#})",
+                Name, ZoneBaiLoader.Count, zoneKey, pos.X, pos.Y);
+        }
+
+        return PickZoneBaiByNearestNode(pos);
+    }
+
+    /// <summary>
+    /// Fallback when region zoneKey is missing from <see cref="ZoneBaiLoader"/> (zone boundary / data gap).
+    /// Mirrors multi-zone scan in <see cref="AiGeodataManager.FindСlosestToTheCurrent"/>.
+    /// </summary>
+    private BaseBaiLoader PickZoneBaiByNearestNode(JVector pos)
+    {
+        BaseBaiLoader bestBai = null;
+        var bestDistSq = float.MaxValue;
+
+        foreach (var (_, bai) in ZoneBaiLoader)
+        {
+            var node = bai.FindClosestNetMissionNode(pos);
+            if (node == null)
+                continue;
+
+            var distSq = JVectorExtensions.DistanceSquared(node.Pos, pos);
+            if (distSq < bestDistSq)
+            {
+                bestDistSq = distSq;
+                bestBai = bai;
+            }
+        }
+
+        return bestBai;
     }
 }

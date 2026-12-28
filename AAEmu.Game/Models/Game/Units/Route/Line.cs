@@ -3,6 +3,8 @@ using AAEmu.Game.Core.Packets.G2C;
 using AAEmu.Game.Models.Game.NPChar;
 using AAEmu.Game.Models.Game.Units.Movements;
 using AAEmu.Game.Utils;
+using AAEmu.Game.Models.Game.World;
+using Jitter2.LinearMath;
 
 namespace AAEmu.Game.Models.Game.Units.Route;
 
@@ -10,7 +12,7 @@ public class Line : Patrol
 {
     private readonly float distance = 0f;
     private readonly float MovingDistance = 0.27f;
-    public Vector3 Position { get; set; }
+    public JVector Position { get; set; }
 
     public override void Execute(Npc npc)
     {
@@ -121,7 +123,7 @@ public class Line : Patrol
         }
         else // other
         {
-            moveType.Z = npc.ParentWorld.Template.GeoData.GetHeight(npc.Transform.World.Position);// WorldManager.Instance.GetHeight(npc.Transform);
+            moveType.Z = npc.ParentWorld.Template.Floor.GetFloor(npc.Transform.World.Position.X, npc.Transform.World.Position.Y, npc.Transform.World.Position.Z, FloorContext.Move);
         }
 
         // looks in the direction of movement

@@ -1,7 +1,24 @@
 using AAEmu.Commons.Network;
+using AAEmu.Game.Models.Game.World;
 // ReSharper disable ClassNeverInstantiated.Global
 
 namespace AAEmu.Game.Models.Game;
+
+public enum WindModelType
+{
+    /// <summary>Retail-like: wind only along N↔S axis. 15 angle bonus for wind in the direction of the ship.</summary>
+    Official,
+    /// <summary>More realistic: wind direction rotates smoothly over the day.</summary>
+    Realistic
+}
+
+public enum SeaWeatherModelType
+{
+    /// <summary>Retail-like sea weather ship behavior (default).</summary>
+    Official,
+    /// <summary>Experimental/realistic sea weather ship behavior.</summary>
+    Realistic
+}
 
 public class Configurations : PacketMarshaler
 {
@@ -11,14 +28,6 @@ public class Configurations : PacketMarshaler
 
 public class WorldConfig
 {
-    public enum WindModelType
-    {
-        /// <summary>Retail-like: wind only along N↔S axis. 15 angle bonus for wind in the direction of the ship.</summary>
-        Official,
-        /// <summary>More realistic: wind direction rotates smoothly over the day.</summary>
-        Realistic
-    }
-
     /// <summary>
     /// Message of the Day that gets displayed in player's chat upon login
     /// </summary>
@@ -85,9 +94,29 @@ public class WorldConfig
     public bool GodMode { get; set; }
 
     /// <summary>
-    /// Enables the loading of NavMesh data for dungeons
+    /// Enables loading of NavMesh (.bai) data and A* pathfinding.
+    /// Does not select floor height policy — see <see cref="FloorPolicy"/>.
     /// </summary>
     public bool GeoDataMode { get; set; }
+
+    /// <summary>
+    /// Floor Z policy for units. Independent of <see cref="GeoDataMode"/> (path only).
+    /// ByZHint: heightmap + nav-surface, pick by zHint (see FloorResolver); not terrain-only.
+    /// Legacy: nearest .bai node (pre-split rollback).
+    /// </summary>
+    public FloorPolicyMode FloorPolicy { get; set; } = FloorPolicyMode.ByZHint;
+
+    /// <summary>Obsolete JSON/config alias for <see cref="FloorPolicy"/>.</summary>
+    public FloorPolicyMode FloorSource
+    {
+        get => FloorPolicy;
+        set => FloorPolicy = value;
+    }
+
+    /// <summary>
+    /// When true, FloorQuery writes a single Debug line per sample (src/terrain/nav/floor).
+    /// </summary>
+    public bool FloorDebug { get; set; }
 
     /// <summary>
     /// When false, heightmaps get loaded on-demand only. Should increase boot times and lower memory use
@@ -116,6 +145,13 @@ public class WorldConfig
     /// Default: <c>Official</c>.
     /// </summary>
     public WindModelType WindModel { get; set; } = WindModelType.Official;
+
+    /// <summary>
+    /// Sea weather ship model used for marine weather effects (whirlpool / storm cloud).
+    /// Configure in <c>AAEmu.Game/Configurations/World.json</c> under <c>World.SeaWeatherModel</c>.
+    /// Default: <c>Official</c>.
+    /// </summary>
+    public SeaWeatherModelType SeaWeatherModel { get; set; } = SeaWeatherModelType.Official;
 
     /// <summary>
     /// Server-side Actability Points multiplier (on top of buffs)
@@ -159,6 +195,10 @@ public class WorldConfig
     /// Level at which a player starts losing exp and durability on death
     /// </summary>
     public int MinimumExpLossLevel { get; set; } = 10;
+
+    public int GladiatorKillScore { get; set; } = 30;
+
+    public int GladiatorAssistScore { get; set; } = 15;
 }
 
 public class DungeonLoadConfig

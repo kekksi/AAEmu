@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Data;
 using System.Drawing;
 
@@ -2035,6 +2035,7 @@ public partial class Character : Unit, ICharacter
     {
         var tasks = new List<ItemTask>();
         var repairCost = 0;
+        var repairedBrokenGear = new List<Item>();
 
         foreach (var item in items)
         {
@@ -2084,6 +2085,9 @@ public partial class Character : Unit, ICharacter
                 continue;
             }
 
+            if (!equipItem.IsNotDestroyed && Equipment.Items.Contains(item))
+                repairedBrokenGear.Add(item);
+
             equipItem.Durability = equipItem.MaxDurability;
             equipItem.IsDirty = true;
             repairCost += currentRepairCost;
@@ -2097,6 +2101,11 @@ public partial class Character : Unit, ICharacter
         }
 
         Connection.SendPacket(new SCItemTaskSuccessPacket(ItemTaskType.Repair, tasks, []));
+
+        // A destroyed item lost its gear bonuses, buffs and procs (ApplyDurabilityLossToEquipment calls
+        // UpdateGearBonuses(null, item)); give them back the same way equipping it does.
+        foreach (var item in repairedBrokenGear)
+            UpdateGearBonuses(item, null);
     }
 
     /// <summary>
@@ -2151,12 +2160,24 @@ public partial class Character : Unit, ICharacter
                 Thread.Sleep(TimeSpan.FromMilliseconds(timeToDespawn)); // 10 minutes
                 if (token.IsCancellationRequested)
                     return;
-                ParentWorld.SlaveManager.RemoveAndDespawnAllActiveOwnedSlaves(this);
+                HandleDeferredVehicleDespawn(mySlave,
+                    () => ParentWorld.SlaveManager.RemoveAndDespawnAllActiveOwnedSlaves(this));
             }, token);
             mySlave.LeaveTask.Start();
         }
 
         return res;
+    }
+
+    internal void HandleDeferredVehicleDespawn(Slave slave, Action removeVehicle)
+    {
+        // Starting a cinema also schedules this delayed vehicle removal. Only a player who is
+        // still offline should have their carried trade packs released; an online player's
+        // loaded vehicle must keep its cargo (and therefore stay blocked from removal).
+        if (!IsOnline)
+            slave.DropCarriedTradePacks();
+
+        removeVehicle();
     }
 
     /// <summary>

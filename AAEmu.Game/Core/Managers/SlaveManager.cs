@@ -1,5 +1,3 @@
-using System.Numerics;
-
 using AAEmu.Commons.Utils.DB;
 using AAEmu.Game.Core.Managers.Id;
 using AAEmu.Game.Core.Managers.UnitManagers;
@@ -26,6 +24,7 @@ using AAEmu.Game.Models.Tasks.Slave;
 using MySql.Data.MySqlClient;
 
 using NLog;
+using Jitter2.LinearMath;
 
 namespace AAEmu.Game.Core.Managers;
 
@@ -137,10 +136,8 @@ public class SlaveManager(WorldInstance parentWorldInstance)
         var slave = GetSlaveByTlId(tlId);
         if (slave == null)
         {
-            character.Transform.Parent = null;
-            character.Transform.StickyParent = null;
+            ClearSlaveAttachmentState(character);
             character.Buffs.TriggerRemoveOn(BuffRemoveOn.Unmount);
-            character.AttachedPoint = AttachPointKind.None;
             character.BroadcastPacket(new SCUnitDetachedPacket(character.ObjId, reason), true);
             return;
         }
@@ -149,13 +146,12 @@ public class SlaveManager(WorldInstance parentWorldInstance)
         if (attachPoint != default)
         {
             slave.AttachedCharacters.Remove(attachPoint);
-            character.Transform.Parent = null;
-            character.Transform.StickyParent = null;
+            ClearSlaveAttachmentState(character);
             ShipHarpoonRopeController.OnOperatorLeftSlave(slave, character);
         }
 
         character.Buffs.TriggerRemoveOn(BuffRemoveOn.Unmount);
-        character.AttachedPoint = AttachPointKind.None;
+        ClearSlaveAttachmentState(character);
 
         character.BroadcastPacket(new SCUnitDetachedPacket(character.ObjId, reason), true);
     }
@@ -342,7 +338,7 @@ public class SlaveManager(WorldInstance parentWorldInstance)
 
         using var spawnPos = positionOverride ?? new Transform(null);
         spawnPos.InstanceId = World.Id;
-        var spawnOffsetPos = new Vector3();
+        var spawnOffsetPos = JVector.Zero;
 
         var dbId = 0u;
         var slaveName = string.Empty;
@@ -438,7 +434,7 @@ public class SlaveManager(WorldInstance parentWorldInstance)
                 {
                     using var depthCheckPos = spawnPos.CloneDetached();
                     depthCheckPos.Local.AddDistanceToFront(inFront);
-                    var floorHeight = World.Template.GeoData.GetHeight(depthCheckPos.World.Position);// WorldManager.Instance.GetHeight(depthCheckPos);
+                    var floorHeight = World.Template.Floor.GetFloor(depthCheckPos.World.Position.X, depthCheckPos.World.Position.Y, depthCheckPos.World.Position.Z, FloorContext.Spawn);
                     if (floorHeight > 0f)
                     {
                         var surfaceHeight = world.Water.GetWaterSurface(depthCheckPos.World.Position, out _);
@@ -460,7 +456,7 @@ public class SlaveManager(WorldInstance parentWorldInstance)
             {
                 // If a land vehicle, put it a the ground level of it's target spawn location
                 // TODO: check for maximum height difference for summoning
-                var h = World.Template.GeoData.GetHeight(spawnPos.World.Position);// WorldManager.Instance.GetHeight(spawnPos);
+                var h = World.Template.Floor.GetFloor(spawnPos.World.Position.X, spawnPos.World.Position.Y, spawnPos.World.Position.Z, FloorContext.Spawn);
                 if (h > 0f)
                     spawnPos.Local.SetHeight(h);
             }
@@ -1035,12 +1031,32 @@ public class SlaveManager(WorldInstance parentWorldInstance)
     /// <param name="owner"></param>
     public void RemoveAndDespawnAllActiveOwnedSlaves(Character owner)
     {
+        RemoveAndDespawnAllActiveOwnedSlaves(owner, false);
+    }
+
+    /// <summary>
+    /// De-spawns all vehicles owned by the specified player
+    /// </summary>
+    /// <param name="owner"></param>
+    /// <param name="forceDelete">If true, will force delete attached items</param>
+    public void RemoveAndDespawnAllActiveOwnedSlaves(Character owner, bool forceDelete)
+    {
         var activeSlaveInfo = GetActiveSlaveByOwnerObjId(owner.ObjId);
         if (activeSlaveInfo != null)
         {
             activeSlaveInfo.Save();
-            Delete(owner, activeSlaveInfo.ObjId, false);
+            Delete(owner, activeSlaveInfo.ObjId, forceDelete);
         }
+
+        ClearSlaveAttachmentState(owner);
+    }
+
+    private static void ClearSlaveAttachmentState(Character character)
+    {
+        character.Transform.Parent = null;
+        character.Transform.StickyParent = null;
+        character.IsRiding = false;
+        character.AttachedPoint = AttachPointKind.None;
     }
 
     /// <summary>
