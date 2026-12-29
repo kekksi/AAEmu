@@ -66,7 +66,7 @@ public class PlotEventEffect
                     throw new InvalidOperationException("This can't happen");
             }
 
-            if (channeled && buffEffect != null)
+            if (channeled && buffEffect?.Buff != null)
                 state.ChanneledBuffs.Add((target, buffEffect.BuffId));
 
             if (template == null)

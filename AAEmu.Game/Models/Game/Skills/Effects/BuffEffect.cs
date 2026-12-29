@@ -13,8 +13,8 @@ public class BuffEffect : EffectTemplate
     public int Stack { get; set; }
     public int AbLevel { get; set; }
     public BuffTemplate Buff { get; set; }
-    public override uint BuffId => Buff.Id;
-    public override bool OnActionTime => Buff.Tick > 0;
+    public override uint BuffId => Buff?.Id ?? 0;
+    public override bool OnActionTime => Buff?.Tick > 0;
 
     public override void Apply(BaseUnit caster, SkillCaster casterObj, BaseUnit target, SkillCastTarget targetObj,
         CastAction castObj, EffectSource source, SkillObject skillObject, DateTime time,
